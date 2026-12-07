@@ -6,8 +6,11 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "predev": "python scripts/generate_image_previews.py",
     "dev": "astro dev",
+    "prebuild": "python scripts/generate_image_previews.py",
     "build": "astro build",
+    "prebuild:cn": "python scripts/generate_image_previews.py",
     "build:cn": "cross-env PUBLIC_VIDEO_CDN=https://REPLACE-WITH-ALIYUN-CDN-DOMAIN/videos astro build",
     "preview": "astro preview",
     "astro": "astro"

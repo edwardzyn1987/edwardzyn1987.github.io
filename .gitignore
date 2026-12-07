@@ -41,3 +41,8 @@ temp/
 
 # one-off re-encode target lists for segment_videos.py --only (scratch, keep local)
 .reencode_targets.txt
+
+# generated browser image previews
+public/images/previews/
+src/generated/image-previews.json
+tests/__pycache__/

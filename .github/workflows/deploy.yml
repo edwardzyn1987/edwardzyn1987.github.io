@@ -24,7 +24,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx astro build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r scripts/requirements-image-previews.txt
+      - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

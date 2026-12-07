@@ -1,8 +1,14 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import imagePreviewManifest from '../generated/image-previews.json';
 
-const authorIntroImage = `/images/about/${encodeURIComponent('诗词创作者简介.jpg')}`;
-const developerIntroImage = `/images/about/${encodeURIComponent('诗笺网站架构设计及程序开发者简介.jpg')}`;
+const authorIntroPreview = imagePreviewManifest.about?.author;
+const developerIntroPreview = imagePreviewManifest.about?.developer;
+if (!authorIntroPreview || !developerIntroPreview) {
+  throw new Error('Missing about image previews; run the image preview generator.');
+}
+const authorIntroImage = authorIntroPreview.originalUrl;
+const developerIntroImage = developerIntroPreview.originalUrl;
 ---
 
 <BaseLayout title="关于诗笺">
@@ -13,14 +19,18 @@ const developerIntroImage = `/images/about/${encodeURIComponent('诗笺网站架
     <section class="about-section" aria-labelledby="author-intro-heading">
       <h2 id="author-intro-heading">作者简介</h2>
       <a class="intro-image-link" href={authorIntroImage} aria-label="查看作者简介原图">
-        <img
-          class="intro-image"
-          src={authorIntroImage}
-          alt="诗词创作者张坚（隐恕）简介"
-          width="1440"
-          height="2560"
-          loading="lazy"
-        />
+        <picture class="intro-image-picture">
+          <source srcset={authorIntroPreview.webpUrl} type="image/webp" />
+          <img
+            class="intro-image"
+            src={authorIntroPreview.compatibleUrl}
+            alt="诗词创作者张坚（隐恕）简介"
+            width={authorIntroPreview.width}
+            height={authorIntroPreview.height}
+            loading="eager"
+            fetchpriority="high"
+          />
+        </picture>
       </a>
       <div class="sr-only">
         <p>
@@ -36,14 +46,17 @@ const developerIntroImage = `/images/about/${encodeURIComponent('诗笺网站架
     <section class="about-section" aria-labelledby="developer-intro-heading">
       <h2 id="developer-intro-heading">开发者简介</h2>
       <a class="intro-image-link" href={developerIntroImage} aria-label="查看开发者简介原图">
-        <img
-          class="intro-image"
-          src={developerIntroImage}
-          alt="诗笺网站架构设计及程序开发者张以宁（Edward）简介"
-          width="1440"
-          height="2560"
-          loading="lazy"
-        />
+        <picture class="intro-image-picture">
+          <source srcset={developerIntroPreview.webpUrl} type="image/webp" />
+          <img
+            class="intro-image"
+            src={developerIntroPreview.compatibleUrl}
+            alt="诗笺网站架构设计及程序开发者张以宁（Edward）简介"
+            width={developerIntroPreview.width}
+            height={developerIntroPreview.height}
+            loading="lazy"
+          />
+        </picture>
       </a>
       <div class="sr-only">
         <p>
@@ -125,6 +138,10 @@ const developerIntroImage = `/images/about/${encodeURIComponent('诗笺网站架
   .intro-image-link:focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 4px;
+  }
+
+  .intro-image-picture {
+    display: block;
   }
 
   .intro-image {

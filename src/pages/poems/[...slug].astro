@@ -2,6 +2,7 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import PoemNav from '../../components/PoemNav.astro';
 import { getCollection, render } from 'astro:content';
+import imagePreviewManifest from '../../generated/image-previews.json';
 
 export async function getStaticPaths() {
   const poems = await getCollection('poems');
@@ -45,14 +46,23 @@ const videoUrlMp4 = poem.data.video
   ? (import.meta.env.PROD ? `${VIDEO_CDN}/${encodeURIComponent(poem.data.video)}` : `/videos/${encodeURIComponent(poem.data.video)}`)
   : null;
 
-// 诗词海报图（试点：丙午 2026 九首）。图片放 public/images/poem-cards/，
-// 随站点部署（非视频的 jsDelivr 分离仓）。中文+空格文件名必须 encodeURIComponent，
-// 否则 GitHub Pages 对未编码空格 URL 返回 404（与 video 同理）。
-// 有 cardImage 时详情页主体只显示海报；诗文正文仍以视觉隐藏(.sr-only)形式保留在 DOM，
-// 供搜索引擎索引与屏幕阅读器朗读。
-const cardImageUrl = poem.data.cardImage
-  ? `/images/poem-cards/${encodeURIComponent(poem.data.cardImage)}`
+// 海报主图加载构建生成的压缩版本；放大查看时才下载原图。
+// 生成器统一编码中文和空格 URL，隐藏正文仍供搜索引擎和屏幕阅读器使用。
+type ImagePreview = {
+  originalUrl: string;
+  webpUrl: string;
+  compatibleUrl: string;
+  width: number;
+  height: number;
+};
+const poemImagePreviews = imagePreviewManifest.poemCards as Record<string, ImagePreview>;
+const cardImagePreview = poem.data.cardImage
+  ? poemImagePreviews[poem.data.cardImage]
   : null;
+if (poem.data.cardImage && !cardImagePreview) {
+  throw new Error(`Missing image preview for ${poem.id}; run the image preview generator.`);
+}
+const cardImageUrl = cardImagePreview?.originalUrl ?? null;
 
 // 阅读数数据源 = GoatCounter（埋点在 BaseLayout）。
 // 本页 count 按 URL 路径统计：运行时直接读 location.pathname，
@@ -90,10 +100,21 @@ const GOATCOUNTER = 'https://edwardpoetry.goatcounter.com';
         </span>
       </p>
       <div class="poem-divider"></div>
-      {cardImageUrl ? (
+      {cardImagePreview ? (
         <>
           <button class="poem-card-img-btn" id="img-lightbox-btn" aria-label="放大查看诗词海报">
-            <img class="poem-card-img" src={cardImageUrl} alt={`${poem.data.title} 诗词海报`} loading="lazy" />
+            <picture class="poem-card-picture">
+              <source srcset={cardImagePreview.webpUrl} type="image/webp" />
+              <img
+                class="poem-card-img"
+                src={cardImagePreview.compatibleUrl}
+                alt={`${poem.data.title} 诗词海报`}
+                width={cardImagePreview.width}
+                height={cardImagePreview.height}
+                loading="eager"
+                fetchpriority="high"
+              />
+            </picture>
           </button>
           <div class="poem-body sr-only">
             <Content />
@@ -142,7 +163,7 @@ const GOATCOUNTER = 'https://edwardpoetry.goatcounter.com';
         <div class="img-modal-backdrop" id="img-modal-backdrop"></div>
         <button class="img-modal-close" id="img-modal-close" aria-label="关闭">✕</button>
         <div class="img-modal-content">
-          <img id="img-modal-el" src={cardImageUrl} alt={`${poem.data.title} 诗词海报`} />
+          <img id="img-modal-el" data-src={cardImageUrl} alt={`${poem.data.title} 诗词海报`} />
         </div>
       </div>
     )}
@@ -419,6 +440,10 @@ const GOATCOUNTER = 'https://edwardpoetry.goatcounter.com';
     width: 100%;
   }
 
+  .poem-card-picture {
+    display: block;
+  }
+
   .poem-card-img {
     display: block;
     width: 100%;
@@ -620,6 +645,7 @@ const GOATCOUNTER = 'https://edwardpoetry.goatcounter.com';
   const imgModal = document.getElementById('img-modal');
   const imgBackdrop = document.getElementById('img-modal-backdrop');
   const imgCloseBtn = document.getElementById('img-modal-close');
+  const imgModalEl = document.getElementById('img-modal-el') as HTMLImageElement | null;
 
   // 搬到 body 下，逃离 global.css 的 `body > * { z-index:1 }` stacking context
   // （与 video modal 同理，否则 position:fixed 盖不住内容）。
@@ -628,6 +654,10 @@ const GOATCOUNTER = 'https://edwardpoetry.goatcounter.com';
   }
 
   function openImgModal() {
+    const originalImageSrc = imgModalEl?.dataset.src;
+    if (imgModalEl && originalImageSrc && !imgModalEl.getAttribute('src')) {
+      imgModalEl.src = originalImageSrc;
+    }
     imgModal?.classList.add('open');
   }
 
