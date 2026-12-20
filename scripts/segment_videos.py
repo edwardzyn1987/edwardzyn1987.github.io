@@ -14,9 +14,12 @@ The original .mp4 stays in place as fallback for the player.
 
 from __future__ import annotations
 
+import json
+import math
 import shutil
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 # Windows: ensure stdout/stderr accept UTF-8 (Chinese filenames in output).
@@ -36,6 +39,39 @@ def require_tool(name: str) -> None:
         sys.exit(f"ERROR: '{name}' not found on PATH. Install ffmpeg first.")
 
 
+def parse_frame_rate(raw: str) -> float | None:
+    """Parse a positive, finite ffprobe frame rate; unavailable rates return None."""
+    try:
+        rate = float(Fraction(raw))
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+        return None
+    return rate if math.isfinite(rate) and rate > 0 else None
+
+
+def ffprobe_reencode_fps(mp4: Path) -> int | None:
+    """Normalize only sources whose nominal frame rate exceeds 60 fps."""
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "stream=r_frame_rate,avg_frame_rate",
+        "-of", "json",
+        str(mp4),
+    ]
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True,
+                         encoding="utf-8", errors="replace")
+    payload = json.loads(out.stdout)
+    streams = payload.get("streams") if isinstance(payload, dict) else None
+    if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
+        raise ValueError(f"No video stream found: {mp4}")
+    nominal_rate = parse_frame_rate(streams[0].get("r_frame_rate", ""))
+    if nominal_rate is None:
+        raise ValueError(f"Unavailable r_frame_rate: {mp4}")
+    if nominal_rate <= 60:
+        return None
+    average_rate = parse_frame_rate(streams[0].get("avg_frame_rate", ""))
+    return max(15, min(60, round(average_rate))) if average_rate is not None else 60
+
+
 def ffprobe_keyframe_times(mp4: Path) -> list[float]:
     """Return list of keyframe timestamps (seconds) for the video stream."""
     cmd = [
@@ -46,7 +82,8 @@ def ffprobe_keyframe_times(mp4: Path) -> list[float]:
         "-of", "csv=p=0",
         str(mp4),
     ]
-    out = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True,
+                         encoding="utf-8", errors="replace")
     times: list[float] = []
     for line in out.stdout.splitlines():
         line = line.strip().rstrip(",")
@@ -83,7 +120,8 @@ def media_duration(mp4: Path) -> float:
         "-of", "csv=p=0",
         str(mp4),
     ]
-    out = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True,
+                         encoding="utf-8", errors="replace")
     return float(out.stdout.strip())
 
 
@@ -115,10 +153,16 @@ def run_hls_reencode(mp4: Path, out_dir: Path) -> None:
     # HLS splitter aligns cleanly even on fractional-fps sources (25.1, 24.7, …),
     # which the old fixed "-g 48" could not. Audio is stream-copied (sources are
     # already AAC ~100 kbps — re-encoding would add loss for nothing).
+    target_fps = ffprobe_reencode_fps(mp4)
     cmd = [
         "ffmpeg", "-y", "-i", str(mp4),
         "-c:v", "libx264", "-crf", "23",
         "-maxrate", "1500k", "-bufsize", "3000k", "-preset", "medium",
+        "-pix_fmt", "yuv420p",
+    ]
+    if target_fps is not None:
+        cmd.extend(["-fps_mode", "cfr", "-r", str(target_fps)])
+    cmd.extend([
         "-force_key_frames", f"expr:gte(t,n_forced*{SEGMENT_SECONDS})",
         "-c:a", "copy",
         "-hls_time", str(SEGMENT_SECONDS),
@@ -126,7 +170,7 @@ def run_hls_reencode(mp4: Path, out_dir: Path) -> None:
         "-hls_list_size", "0",
         "-hls_segment_filename", str(out_dir / "seg%03d.ts"),
         "-f", "hls", str(out_dir / "playlist.m3u8"),
-    ]
+    ])
     subprocess.run(cmd, check=True, capture_output=True, encoding="utf-8", errors="replace")
 
 
@@ -176,6 +220,12 @@ def segment_one(mp4: Path, force: bool = False) -> dict:
     }
 
 
+def load_only_names(path: Path) -> set[str]:
+    """Read basenames with optional UTF-8 BOM and any newline convention."""
+    return {line.strip() for line in path.read_text(encoding="utf-8-sig").splitlines()
+            if line.strip()}
+
+
 def main() -> None:
     import argparse
     parser = argparse.ArgumentParser(description="Segment public/videos/*.mp4 into HLS.")
@@ -196,8 +246,7 @@ def main() -> None:
         sys.exit("No .mp4 files found in public/videos/")
 
     if args.only:
-        # splitlines() handles CRLF/LF/CR — do NOT use split("\n") (leaves \r → no match).
-        wanted = {line.strip() for line in Path(args.only).read_text(encoding="utf-8").splitlines() if line.strip()}
+        wanted = load_only_names(Path(args.only))
         mp4s = [m for m in mp4s if m.stem in wanted]
         missing = wanted - {m.stem for m in mp4s}
         print(f"--only: {len(wanted)} names requested, {len(mp4s)} matched"
@@ -218,6 +267,10 @@ def main() -> None:
             print("FAILED")
             print(f"  stderr: {(e.stderr or '')[-500:]}")
             row = {"name": mp4.stem, "mode": "ERROR", "segments": 0, "size_mb": 0.0}
+        except ValueError as e:
+            print("FAILED")
+            print(f"  error: {e}")
+            row = {"name": mp4.stem, "mode": "ERROR", "segments": 0, "size_mb": 0.0}
         rows.append(row)
 
     print("\n=== Summary ===")
@@ -234,6 +287,8 @@ def main() -> None:
     print("-" * 76)
     print(f"Total HLS output: {total:.2f} MB across {len(rows)} videos")
     print(f"By mode: {by_mode}")
+    if by_mode.get("ERROR", 0) > 0:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
